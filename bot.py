@@ -76,6 +76,26 @@ RIDDLES = [
     ("Kichkina uy, derazasi yo'q, ichida jon bor. Bu nima?", "tuxum"),
     ("Yozda soya beradi, kuzda barglarini to'kadi. Bu nima?", "daraxt"),
     ("Suvda yuradi, baliq emas, patisi bor, qush emas. Bu nima?", "o'rdak"),
+    ("Ertalab to'rt oyoq, kunduzi ikki oyoq, kechqurun uch oyoq. Bu kim?", "inson"),
+    ("Rangi yashil, sochi qizil, tomog'i shirin. Bu nima?", "tarvuz"),
+    ("Qishda uyqu, yozda o'yin, asalni yaxshi ko'radi. Bu kim?", "ayiq"),
+    ("Uzun bo'yni, sariq-qora terisi, yaproqlarni yeydi. Bu kim?", "jirafa"),
+    ("Kichkina, chaqqon, mo''ynali, don yig'adi qishga. Bu kim?", "sichqon"),
+    ("Ikki quloq, uzun oyoq, sabzi yaxshi ko'radi. Bu kim?", "quyon"),
+    ("Sakkiz oyoqli, to'r to'qiydi. Bu kim?", "o'rgimchak"),
+    ("Kunduzi uxlaydi, kechasi ovga chiqadi, ko'zi katta. Bu kim?", "boyqush"),
+    ("Bahorda ochiladi, hidi xush, tikanagi bor. Bu nima?", "atirgul"),
+    ("Osmonda ranglar kamalak bo'lib chiqadi, yomg'irdan keyin. Bu nima?", "kamalak"),
+    ("Sovuqda suvni qattiq qiladi, qo'lda ushlasang eriydi. Bu nima?", "muz"),
+    ("Katta, kulrang, xartumi uzun, suv sepib yuvinadi. Bu kim?", "fil"),
+    ("Yozda ko'kalamzor, qishda oq libos kiyadi. Bu nima?", "tog'"),
+    ("Ertalab quyosh bilan uyg'onadi, qichqirib hammani turg'izadi. Bu kim?", "xo'roz"),
+    ("To'rt g'ildirak, yo'lda yuradi, benzin ichadi. Bu nima?", "mashina"),
+    ("Kitob to'la, ta'lim beradi, bolalar sevib boradi. Bu qayer?", "maktab"),
+    ("Yozning issiq kunida sizni sovutadi, muzdan yasalgan. Bu nima?", "muzqaymoq"),
+    ("Ikki ko'zi, bitta og'zi, lekin gapirmaydi, rasm chizadi. Bu nima?", "qo'g'irchoq"),
+    ("Qanotlari bor, gullardan asal yig'adi, chaqib olishi mumkin. Bu kim?", "ari"),
+    ("Baland osmonda uchadi, odamlarni tashiydi, qanoti bor. Bu nima?", "samolyot"),
 ]
 
 TALE_QUESTIONS = [
@@ -103,6 +123,56 @@ TALE_QUESTIONS = [
         "«Uch og'a-ini botirlar» ertagida botirlar nechta edi?",
         ["2", "3", "4", "5"],
         1,
+    ),
+    (
+        "«Alpomish» dostonida bosh qahramon qanday sifatga ega edi?",
+        ["Botir va jasur", "Qo'rqoq", "Yolg'onchi", "Yalqov"],
+        0,
+    ),
+    (
+        "«Tulki va Turna» ertagida turna tulkini qanday idishda mehmon qildi?",
+        ["Uzun bo'yinli ko'za", "Tekis likopcha", "Chuqur kosa", "Piyola"],
+        0,
+    ),
+    (
+        "«Uch quyon» ertagida quyonlar kimdan qo'rqishadi?",
+        ["Bo'ridan", "Tulkidan", "Ayiqdan", "Yo'lbarsdan"],
+        1,
+    ),
+    (
+        "«Rustamxon» ertagida bosh qahramon nima uchun mashhur?",
+        ["Kuchi va mardligi bilan", "Boyligi bilan", "Go'zalligi bilan", "Bilimi bilan"],
+        0,
+    ),
+    (
+        "«Malika ayozgul» ertagi qaysi fasl haqida ko'proq hikoya qiladi?",
+        ["Qish", "Yoz", "Bahor", "Kuz"],
+        0,
+    ),
+    (
+        "«Uch og'ayni polvon» ertagida polvonlar nima bilan kurashadi?",
+        ["Devlar bilan", "Ayiqlar bilan", "Bo'rilar bilan", "Bir-birlari bilan"],
+        0,
+    ),
+    (
+        "«Yalqov bola» ertagi bolalarga qanday saboq beradi?",
+        ["Mehnat qilish kerakligini", "Yolg'on gapirmaslikni", "Katta hurmat qilishni", "Tejamkor bo'lishni"],
+        0,
+    ),
+    (
+        "«Zumrad va Qimmat» ertagida Qimmat qanday xarakterga ega edi?",
+        ["Yomon va yolg'onchi", "Mehribon", "Bilimdon", "Botir"],
+        0,
+    ),
+    (
+        "«Sehrli qalpoqcha» ertagida qalpoqcha egasiga nima qilishga yordam beradi?",
+        ["Ko'zga ko'rinmaslik", "Uchish", "Tez yugurish", "Kuchli bo'lish"],
+        0,
+    ),
+    (
+        "Ertaklarda odatda voqealar qanday so'z bilan boshlanadi?",
+        ["Bir bor ekan, bir yo'q ekan", "Kunlardan bir kuni", "Uzoq-uzoq yillar avval", "Bir mamlakatda"],
+        0,
     ),
 ]
 
