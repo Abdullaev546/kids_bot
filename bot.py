@@ -9,14 +9,17 @@ o'yinlarni taklif qiladi:
   2. 🧩 Topishmoqlar        — o'zbek xalq topishmoqlari
   3. 📖 Ertak savollari     — mashhur ertaklar bo'yicha viktorina
 
-Har bir foydalanuvchi uchun ball (score) hisoblanadi va /score buyrug'i
-orqali ko'rish mumkin.
+Qiziqarli qo'shimchalar:
+  - 🔥 Kunlik streak (ketma-ket kunlar hisoblanadi)
+  - 🏅 Yutuqlar/nishonlar
+  - 🐾 Hayvon to'plash o'yini (har to'g'ri javobda tasodifiy hayvon topilishi mumkin)
+  - 🏆 Reyting jadvali (eng ko'p ball to'plaganlar)
 
 Ishga tushirish:
     1. requirements.txt dagi kutubxonalarni o'rnating:
          pip install -r requirements.txt
     2. BOT_TOKEN muhit o'zgaruvchisini @BotFather dan olingan token bilan
-       to'ldiring (pastga qarang yoki .env fayl yarating).
+       to'ldiring.
     3. python bot.py
 
 Muallif: Claude yordamida yaratildi.
@@ -26,11 +29,10 @@ import asyncio
 import logging
 import os
 import random
+from datetime import date, timedelta
 
 from aiogram import Bot, Dispatcher, F, Router
 from aiogram.filters import CommandStart, Command
-from aiogram.fsm.context import FSMContext
-from aiogram.fsm.state import State, StatesGroup
 from aiogram.fsm.storage.memory import MemoryStorage
 from aiogram.types import (
     Message,
@@ -54,12 +56,39 @@ BOT_TOKEN = os.getenv("BOT_TOKEN", "SIZNING_BOT_TOKENINGIZ_BU_YERGA")
 # MA'LUMOTLAR BAZASI (xotirada, oddiy dict orqali)
 # --------------------------------------------------------------------------
 
-# Har bir foydalanuvchining ballari: {user_id: score}
-USER_SCORES: dict[int, int] = {}
+USER_SCORES: dict[int, int] = {}          # {user_id: to'g'ri javoblar soni}
+USER_NAMES: dict[int, str] = {}           # {user_id: ism} - reyting uchun
+USER_STREAK: dict[int, dict] = {}         # {user_id: {"streak": int, "last_date": "YYYY-MM-DD"}}
+USER_ANIMALS: dict[int, set] = {}         # {user_id: {"🐶 Kuchukcha", ...}}
+USER_ACHIEVEMENTS: dict[int, set] = {}    # {user_id: {5, 10, 25, ...}}
+CURRENT_QUESTION: dict[int, dict] = {}    # joriy savol ma'lumoti
 
-# Har bir foydalanuvchining joriy savoli haqida ma'lumot (to'g'ri javobni
-# tekshirish uchun): {user_id: {"answer": ..., "type": "math"/"riddle"/"tale"}}
-CURRENT_QUESTION: dict[int, dict] = {}
+# --------------------------------------------------------------------------
+# HAYVONLAR TO'PLAMI
+# --------------------------------------------------------------------------
+
+ANIMALS = [
+    "🐶 Kuchukcha", "🐱 Mushukcha", "🐰 Quyoncha", "🦊 Tulkicha",
+    "🐻 Ayiqcha", "🐼 Pandacha", "🦁 Sherbola", "🐯 Yo'lbarscha",
+    "🐨 Koalacha", "🐷 Cho'chqacha", "🐸 Qurbaqacha", "🐵 Maymuncha",
+    "🐔 Jo'jacha", "🦉 Boyqushcha", "🦋 Kapalakcha", "🐢 Toshbaqacha",
+    "🐬 Delfincha", "🦒 Jirafacha", "🐘 Filcha", "🦄 Yakkashoxcha",
+]
+
+# Har to'g'ri javobdan keyin yangi hayvon topilish ehtimoli
+ANIMAL_CHANCE = 0.4
+
+# --------------------------------------------------------------------------
+# YUTUQLAR (ball chegaralariga qarab)
+# --------------------------------------------------------------------------
+
+ACHIEVEMENTS = [
+    (5, "🥉 Boshlovchi", "5 ta to'g'ri javob berdingiz!"),
+    (10, "🥈 Bilimdon", "10 ta to'g'ri javob berdingiz!"),
+    (25, "🥇 Ustoz", "25 ta to'g'ri javob berdingiz!"),
+    (50, "💎 Chempion", "50 ta to'g'ri javob berdingiz!"),
+    (100, "👑 Afsonaviy", "100 ta to'g'ri javob berdingiz! Siz haqiqiy afsonasiz!"),
+]
 
 # --------------------------------------------------------------------------
 # TOPISHMOQLAR VA ERTAK SAVOLLARI
@@ -99,81 +128,36 @@ RIDDLES = [
 ]
 
 TALE_QUESTIONS = [
-    (
-        "«Zumrad va Qimmat» ertagida Zumrad qanday xarakterga ega edi?",
-        ["Mehribon va mehnatsevar", "Yolg'onchi va yalqov", "Qo'rqoq", "Bilimdon"],
-        0,
-    ),
-    (
-        "«Uch tulki» ertagida hayvonlar necha marta hiyla ishlatishadi?",
-        ["1", "2", "3", "4"],
-        2,
-    ),
-    (
-        "«Bo'ri va Yetti uloq» ertagida uloqlar onasini qanday tanishgan?",
-        ["Ovozidan", "Rangidan", "Hidi dan", "Bo'yidan"],
-        0,
-    ),
-    (
-        "«Oltin baliqcha» ertagi qaysi xalqning mashhur ertagi?",
-        ["Rus", "Fransuz", "Xitoy", "Ingliz"],
-        0,
-    ),
-    (
-        "«Uch og'a-ini botirlar» ertagida botirlar nechta edi?",
-        ["2", "3", "4", "5"],
-        1,
-    ),
-    (
-        "«Alpomish» dostonida bosh qahramon qanday sifatga ega edi?",
-        ["Botir va jasur", "Qo'rqoq", "Yolg'onchi", "Yalqov"],
-        0,
-    ),
-    (
-        "«Tulki va Turna» ertagida turna tulkini qanday idishda mehmon qildi?",
-        ["Uzun bo'yinli ko'za", "Tekis likopcha", "Chuqur kosa", "Piyola"],
-        0,
-    ),
-    (
-        "«Uch quyon» ertagida quyonlar kimdan qo'rqishadi?",
-        ["Bo'ridan", "Tulkidan", "Ayiqdan", "Yo'lbarsdan"],
-        1,
-    ),
-    (
-        "«Rustamxon» ertagida bosh qahramon nima uchun mashhur?",
-        ["Kuchi va mardligi bilan", "Boyligi bilan", "Go'zalligi bilan", "Bilimi bilan"],
-        0,
-    ),
-    (
-        "«Malika ayozgul» ertagi qaysi fasl haqida ko'proq hikoya qiladi?",
-        ["Qish", "Yoz", "Bahor", "Kuz"],
-        0,
-    ),
-    (
-        "«Uch og'ayni polvon» ertagida polvonlar nima bilan kurashadi?",
-        ["Devlar bilan", "Ayiqlar bilan", "Bo'rilar bilan", "Bir-birlari bilan"],
-        0,
-    ),
-    (
-        "«Yalqov bola» ertagi bolalarga qanday saboq beradi?",
-        ["Mehnat qilish kerakligini", "Yolg'on gapirmaslikni", "Katta hurmat qilishni", "Tejamkor bo'lishni"],
-        0,
-    ),
-    (
-        "«Zumrad va Qimmat» ertagida Qimmat qanday xarakterga ega edi?",
-        ["Yomon va yolg'onchi", "Mehribon", "Bilimdon", "Botir"],
-        0,
-    ),
-    (
-        "«Sehrli qalpoqcha» ertagida qalpoqcha egasiga nima qilishga yordam beradi?",
-        ["Ko'zga ko'rinmaslik", "Uchish", "Tez yugurish", "Kuchli bo'lish"],
-        0,
-    ),
-    (
-        "Ertaklarda odatda voqealar qanday so'z bilan boshlanadi?",
-        ["Bir bor ekan, bir yo'q ekan", "Kunlardan bir kuni", "Uzoq-uzoq yillar avval", "Bir mamlakatda"],
-        0,
-    ),
+    ("«Zumrad va Qimmat» ertagida Zumrad qanday xarakterga ega edi?",
+     ["Mehribon va mehnatsevar", "Yolg'onchi va yalqov", "Qo'rqoq", "Bilimdon"], 0),
+    ("«Uch tulki» ertagida hayvonlar necha marta hiyla ishlatishadi?",
+     ["1", "2", "3", "4"], 2),
+    ("«Bo'ri va Yetti uloq» ertagida uloqlar onasini qanday tanishgan?",
+     ["Ovozidan", "Rangidan", "Hidi dan", "Bo'yidan"], 0),
+    ("«Oltin baliqcha» ertagi qaysi xalqning mashhur ertagi?",
+     ["Rus", "Fransuz", "Xitoy", "Ingliz"], 0),
+    ("«Uch og'a-ini botirlar» ertagida botirlar nechta edi?",
+     ["2", "3", "4", "5"], 1),
+    ("«Alpomish» dostonida bosh qahramon qanday sifatga ega edi?",
+     ["Botir va jasur", "Qo'rqoq", "Yolg'onchi", "Yalqov"], 0),
+    ("«Tulki va Turna» ertagida turna tulkini qanday idishda mehmon qildi?",
+     ["Uzun bo'yinli ko'za", "Tekis likopcha", "Chuqur kosa", "Piyola"], 0),
+    ("«Uch quyon» ertagida quyonlar kimdan qo'rqishadi?",
+     ["Bo'ridan", "Tulkidan", "Ayiqdan", "Yo'lbarsdan"], 1),
+    ("«Rustamxon» ertagida bosh qahramon nima uchun mashhur?",
+     ["Kuchi va mardligi bilan", "Boyligi bilan", "Go'zalligi bilan", "Bilimi bilan"], 0),
+    ("«Malika ayozgul» ertagi qaysi fasl haqida ko'proq hikoya qiladi?",
+     ["Qish", "Yoz", "Bahor", "Kuz"], 0),
+    ("«Uch og'ayni polvon» ertagida polvonlar nima bilan kurashadi?",
+     ["Devlar bilan", "Ayiqlar bilan", "Bo'rilar bilan", "Bir-birlari bilan"], 0),
+    ("«Yalqov bola» ertagi bolalarga qanday saboq beradi?",
+     ["Mehnat qilish kerakligini", "Yolg'on gapirmaslikni", "Katta hurmat qilishni", "Tejamkor bo'lishni"], 0),
+    ("«Zumrad va Qimmat» ertagida Qimmat qanday xarakterga ega edi?",
+     ["Yomon va yolg'onchi", "Mehribon", "Bilimdon", "Botir"], 0),
+    ("«Sehrli qalpoqcha» ertagida qalpoqcha egasiga nima qilishga yordam beradi?",
+     ["Ko'zga ko'rinmaslik", "Uchish", "Tez yugurish", "Kuchli bo'lish"], 0),
+    ("Ertaklarda odatda voqealar qanday so'z bilan boshlanadi?",
+     ["Bir bor ekan, bir yo'q ekan", "Kunlardan bir kuni", "Uzoq-uzoq yillar avval", "Bir mamlakatda"], 0),
 ]
 
 # --------------------------------------------------------------------------
@@ -187,7 +171,8 @@ def main_menu_kb() -> ReplyKeyboardMarkup:
             [KeyboardButton(text="🔢 Matematika o'yini")],
             [KeyboardButton(text="🧩 Topishmoqlar")],
             [KeyboardButton(text="📖 Ertak savollari")],
-            [KeyboardButton(text="🏆 Mening ballarim")],
+            [KeyboardButton(text="🏅 Mening yutuqlarim"), KeyboardButton(text="🐾 Hayvonlarim")],
+            [KeyboardButton(text="🏆 Reyting jadvali")],
         ],
         resize_keyboard=True,
     )
@@ -253,7 +238,6 @@ def generate_math_problem(level: str):
 
     question = f"{a} {op} {b} = ?"
 
-    # Noto'g'ri variantlar yaratish
     wrong_options = set()
     while len(wrong_options) < 3:
         delta = random.choice([-5, -3, -2, -1, 1, 2, 3, 5])
@@ -270,6 +254,59 @@ def normalize(text: str) -> str:
     return text.strip().lower().replace("'", "'").replace("`", "'")
 
 
+def update_streak(user_id: int) -> tuple[int, bool]:
+    """Foydalanuvchining kunlik streak'ini yangilaydi.
+    Qaytaradi: (joriy streak, bugun yangi streak boshlandimi/oshdimi)
+    """
+    today = date.today()
+    info = USER_STREAK.get(user_id)
+
+    if not info:
+        USER_STREAK[user_id] = {"streak": 1, "last_date": today.isoformat()}
+        return 1, True
+
+    last_date = date.fromisoformat(info["last_date"])
+    if last_date == today:
+        return info["streak"], False  # bugun allaqachon hisoblangan
+    elif last_date == today - timedelta(days=1):
+        info["streak"] += 1
+        info["last_date"] = today.isoformat()
+        return info["streak"], True
+    else:
+        info["streak"] = 1
+        info["last_date"] = today.isoformat()
+        return 1, True
+
+
+async def award_point(message: Message, user_id: int) -> None:
+    """Ball qo'shadi, hayvon/yutuq ochilishini tekshiradi va xabar yuboradi."""
+    USER_SCORES[user_id] = USER_SCORES.get(user_id, 0) + 1
+    score = USER_SCORES[user_id]
+
+    # Yutuq tekshirish
+    unlocked = USER_ACHIEVEMENTS.setdefault(user_id, set())
+    for threshold, title, desc in ACHIEVEMENTS:
+        if score == threshold and threshold not in unlocked:
+            unlocked.add(threshold)
+            await message.answer(
+                f"🎉 <b>Yangi yutuq ochildi!</b>\n{title}\n<i>{desc}</i>",
+                parse_mode="HTML",
+            )
+
+    # Hayvon tekshirish (tasodifiy)
+    if random.random() < ANIMAL_CHANCE:
+        collected = USER_ANIMALS.setdefault(user_id, set())
+        available = [a for a in ANIMALS if a not in collected]
+        if available:
+            new_animal = random.choice(available)
+            collected.add(new_animal)
+            await message.answer(
+                f"🎁 <b>Siz yangi hayvon topdingiz:</b> {new_animal}\n"
+                f"To'plamingizda hozir: {len(collected)}/{len(ANIMALS)} ta hayvon!",
+                parse_mode="HTML",
+            )
+
+
 # --------------------------------------------------------------------------
 # ROUTER VA HANDLERLAR
 # --------------------------------------------------------------------------
@@ -279,7 +316,19 @@ router = Router()
 
 @router.message(CommandStart())
 async def cmd_start(message: Message):
-    USER_SCORES.setdefault(message.from_user.id, 0)
+    user_id = message.from_user.id
+    USER_SCORES.setdefault(user_id, 0)
+    USER_NAMES[user_id] = message.from_user.first_name or "Foydalanuvchi"
+
+    streak, is_new = update_streak(user_id)
+
+    streak_text = ""
+    if is_new:
+        if streak == 1:
+            streak_text = "\n\n🔥 Bugungi kuningiz boshlandi! Har kuni kiring, streak'ingizni oshiring!"
+        else:
+            streak_text = f"\n\n🔥 Ketma-ket <b>{streak}-kun</b>! Ajoyib davomiylik!"
+
     await message.answer(
         f"Assalomu alaykum, {message.from_user.first_name}! 👋\n\n"
         "Men bolalar uchun ta'lim-o'yin botiman. Quyidagi o'yinlardan birini "
@@ -287,17 +336,81 @@ async def cmd_start(message: Message):
         "🔢 <b>Matematika o'yini</b> — hisoblash mashqlari\n"
         "🧩 <b>Topishmoqlar</b> — o'zbek xalq topishmoqlari\n"
         "📖 <b>Ertak savollari</b> — sevimli ertaklar bo'yicha savollar\n\n"
-        "Har to'g'ri javob uchun ball olasiz! 🏆",
+        "Har to'g'ri javob uchun ball, ba'zan hayvoncha ham olasiz! 🏆🐾"
+        f"{streak_text}",
         reply_markup=main_menu_kb(),
         parse_mode="HTML",
     )
 
 
 @router.message(Command("score"))
-@router.message(F.text == "🏆 Mening ballarim")
+@router.message(F.text == "🏅 Mening yutuqlarim")
 async def show_score(message: Message):
-    score = USER_SCORES.get(message.from_user.id, 0)
-    await message.answer(f"Sizning ballaringiz: <b>{score}</b> 🏆", parse_mode="HTML")
+    user_id = message.from_user.id
+    score = USER_SCORES.get(user_id, 0)
+    streak_info = USER_STREAK.get(user_id, {"streak": 0})
+    animals_count = len(USER_ANIMALS.get(user_id, set()))
+    unlocked = USER_ACHIEVEMENTS.get(user_id, set())
+
+    if unlocked:
+        badge_titles = [title for t, title, _ in ACHIEVEMENTS if t in unlocked]
+        badges_text = "\n".join(f"  {b}" for b in badge_titles)
+    else:
+        badges_text = "  Hali yutuq yo'q — o'ynashda davom eting!"
+
+    await message.answer(
+        f"📊 <b>Sizning natijalaringiz</b>\n\n"
+        f"🏆 Ball: <b>{score}</b>\n"
+        f"🔥 Streak: <b>{streak_info['streak']} kun</b>\n"
+        f"🐾 Hayvonlar: <b>{animals_count}/{len(ANIMALS)}</b>\n\n"
+        f"🏅 <b>Yutuqlar:</b>\n{badges_text}",
+        parse_mode="HTML",
+    )
+
+
+@router.message(F.text == "🐾 Hayvonlarim")
+async def show_animals(message: Message):
+    user_id = message.from_user.id
+    collected = USER_ANIMALS.get(user_id, set())
+
+    if not collected:
+        await message.answer(
+            "🐾 Hali hayvon topmadingiz. To'g'ri javob berganingizda "
+            "tasodifiy hayvon topilishi mumkin. Omad tilaymiz!"
+        )
+        return
+
+    animals_list = "\n".join(sorted(collected))
+    await message.answer(
+        f"🐾 <b>Sizning hayvonlar to'plamingiz</b> ({len(collected)}/{len(ANIMALS)}):\n\n"
+        f"{animals_list}",
+        parse_mode="HTML",
+    )
+
+
+@router.message(Command("top"))
+@router.message(F.text == "🏆 Reyting jadvali")
+async def show_leaderboard(message: Message):
+    if not USER_SCORES:
+        await message.answer("Hali hech kim o'ynamagan. Birinchi bo'ling!")
+        return
+
+    top_users = sorted(USER_SCORES.items(), key=lambda x: x[1], reverse=True)[:10]
+    medals = ["🥇", "🥈", "🥉"]
+
+    lines = ["🏆 <b>Eng yaxshi o'yinchilar</b>\n"]
+    for i, (uid, score) in enumerate(top_users):
+        name = USER_NAMES.get(uid, "Foydalanuvchi")
+        prefix = medals[i] if i < 3 else f"{i + 1}."
+        lines.append(f"{prefix} {name} — <b>{score}</b> ball")
+
+    user_id = message.from_user.id
+    ranked = sorted(USER_SCORES.items(), key=lambda x: x[1], reverse=True)
+    user_rank = next((i + 1 for i, (uid, _) in enumerate(ranked) if uid == user_id), None)
+    if user_rank and user_rank > 10:
+        lines.append(f"\n...\nSizning o'rningiz: <b>{user_rank}</b>-o'rin")
+
+    await message.answer("\n".join(lines), parse_mode="HTML")
 
 
 @router.message(F.text == "🔢 Matematika o'yini")
@@ -336,7 +449,6 @@ async def math_answer(callback: CallbackQuery):
         await callback.answer("Savol topilmadi, yangi savol so'rang.", show_alert=True)
         return
 
-    # Tugma matnidagi javobni callback orqali emas, xabar tugmasidan olamiz
     chosen_text = None
     for row in callback.message.reply_markup.inline_keyboard:
         for btn in row:
@@ -345,7 +457,7 @@ async def math_answer(callback: CallbackQuery):
     is_correct = chosen_text == q["answer"]
 
     if is_correct:
-        USER_SCORES[user_id] = USER_SCORES.get(user_id, 0) + 1
+        await award_point(callback.message, user_id)
         await callback.message.answer("✅ To'g'ri! Ajoyib ish, davom eting!")
     else:
         await callback.message.answer(f"❌ Noto'g'ri. To'g'ri javob: {q['answer']}")
@@ -400,7 +512,7 @@ async def tale_answer(callback: CallbackQuery):
     is_correct = chosen_text == q["answer"]
 
     if is_correct:
-        USER_SCORES[user_id] = USER_SCORES.get(user_id, 0) + 1
+        await award_point(callback.message, user_id)
         await callback.message.answer("✅ To'g'ri javob! Zo'r bilasiz ertaklarni!")
     else:
         await callback.message.answer(f"❌ Noto'g'ri. To'g'ri javob: {q['answer']}")
@@ -417,7 +529,7 @@ async def free_text_handler(message: Message):
 
     if q and q["type"] == "riddle":
         if normalize(message.text) == normalize(q["answer"]):
-            USER_SCORES[user_id] = USER_SCORES.get(user_id, 0) + 1
+            await award_point(message, user_id)
             await message.answer("✅ To'g'ri topdingiz! Zo'r! 🎉")
         else:
             await message.answer(
