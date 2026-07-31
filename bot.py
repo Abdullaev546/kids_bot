@@ -83,11 +83,11 @@ ANIMAL_CHANCE = 0.4
 # --------------------------------------------------------------------------
 
 ACHIEVEMENTS = [
-    (5, "🥉 Boshlovchi", "5 ta to'g'ri javob berdingiz!"),
-    (10, "🥈 Bilimdon", "10 ta to'g'ri javob berdingiz!"),
-    (25, "🥇 Ustoz", "25 ta to'g'ri javob berdingiz!"),
-    (50, "💎 Chempion", "50 ta to'g'ri javob berdingiz!"),
-    (100, "👑 Afsonaviy", "100 ta to'g'ri javob berdingiz! Siz haqiqiy afsonasiz!"),
+    (5, "🥉 Boshlovchi", "5 ta to'g'ri javob berdingiz!", 3),
+    (10, "🥈 Bilimdon", "10 ta to'g'ri javob berdingiz!", 5),
+    (25, "🥇 Ustoz", "25 ta to'g'ri javob berdingiz!", 10),
+    (50, "💎 Chempion", "50 ta to'g'ri javob berdingiz!", 20),
+    (100, "👑 Afsonaviy", "100 ta to'g'ri javob berdingiz! Siz haqiqiy afsonasiz!", 50),
 ]
 
 # --------------------------------------------------------------------------
@@ -285,11 +285,13 @@ async def award_point(message: Message, user_id: int) -> None:
 
     # Yutuq tekshirish
     unlocked = USER_ACHIEVEMENTS.setdefault(user_id, set())
-    for threshold, title, desc in ACHIEVEMENTS:
+    for threshold, title, desc, bonus in ACHIEVEMENTS:
         if score == threshold and threshold not in unlocked:
             unlocked.add(threshold)
+            USER_SCORES[user_id] += bonus
             await message.answer(
-                f"🎉 <b>Yangi yutuq ochildi!</b>\n{title}\n<i>{desc}</i>",
+                f"🎉 <b>Yangi yutuq ochildi!</b>\n{title}\n<i>{desc}</i>\n"
+                f"🎁 Bonus: <b>+{bonus} ball</b>!",
                 parse_mode="HTML",
             )
 
@@ -353,7 +355,7 @@ async def show_score(message: Message):
     unlocked = USER_ACHIEVEMENTS.get(user_id, set())
 
     if unlocked:
-        badge_titles = [title for t, title, _ in ACHIEVEMENTS if t in unlocked]
+        badge_titles = [title for t, title, _, _ in ACHIEVEMENTS if t in unlocked]
         badges_text = "\n".join(f"  {b}" for b in badge_titles)
     else:
         badges_text = "  Hali yutuq yo'q — o'ynashda davom eting!"
