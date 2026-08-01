@@ -9,18 +9,27 @@ o'yinlarni taklif qiladi:
   2. 🧩 Topishmoqlar        — o'zbek xalq topishmoqlari
   3. 📖 Ertak savollari     — mashhur ertaklar bo'yicha viktorina
 
-Qiziqarli qo'shimchalar:
-  - 🔥 Kunlik streak (ketma-ket kunlar hisoblanadi)
+Bonus dunyosi:
+  - 🔥 Kunlik streak
   - 🏅 Yutuqlar/nishonlar
-  - 🐾 Hayvon to'plash o'yini (har to'g'ri javobda tasodifiy hayvon topilishi mumkin)
-  - 🏆 Reyting jadvali (eng ko'p ball to'plaganlar)
+  - 🐾 Hayvon to'plash o'yini
+  - 🏆 Haftalik va umumiy TOP reyting
+  - 🪙 Coin tizimi va 🛒 do'kon
+  - 🎁 Kunlik bonus
+  - 🎯 Kunlik missiya
+  - 🎡 Omad g'ildiragi
+  - 👥 Referal tizimi (do'st taklif qilish)
+  - 📈 Level / XP tizimi
+  - 💬 Fikr-mulohaza bo'limi
 
 Ishga tushirish:
     1. requirements.txt dagi kutubxonalarni o'rnating:
          pip install -r requirements.txt
     2. BOT_TOKEN muhit o'zgaruvchisini @BotFather dan olingan token bilan
        to'ldiring.
-    3. python bot.py
+    3. (ixtiyoriy) ADMIN_ID muhit o'zgaruvchisiga o'z Telegram ID'ingizni
+       qo'ysangiz, fikr-mulohazalar sizga forward qilinadi.
+    4. python bot.py
 
 Muallif: Claude yordamida yaratildi.
 """
@@ -32,7 +41,7 @@ import random
 from datetime import date, timedelta
 
 from aiogram import Bot, Dispatcher, F, Router
-from aiogram.filters import CommandStart, Command
+from aiogram.filters import CommandStart, Command, CommandObject
 from aiogram.fsm.storage.memory import MemoryStorage
 from aiogram.types import (
     Message,
@@ -51,17 +60,29 @@ logger = logging.getLogger(__name__)
 # --------------------------------------------------------------------------
 
 BOT_TOKEN = os.getenv("BOT_TOKEN", "SIZNING_BOT_TOKENINGIZ_BU_YERGA")
+BOT_USERNAME = os.getenv("BOT_USERNAME", "bolalar_oyin_uz_bot")
+ADMIN_ID = os.getenv("ADMIN_ID")  # ixtiyoriy: fikr-mulohazalar shu ID'ga yuboriladi
 
 # --------------------------------------------------------------------------
 # MA'LUMOTLAR BAZASI (xotirada, oddiy dict orqali)
 # --------------------------------------------------------------------------
 
-USER_SCORES: dict[int, int] = {}          # {user_id: to'g'ri javoblar soni}
-USER_NAMES: dict[int, str] = {}           # {user_id: ism} - reyting uchun
-USER_STREAK: dict[int, dict] = {}         # {user_id: {"streak": int, "last_date": "YYYY-MM-DD"}}
-USER_ANIMALS: dict[int, set] = {}         # {user_id: {"🐶 Kuchukcha", ...}}
-USER_ACHIEVEMENTS: dict[int, set] = {}    # {user_id: {5, 10, 25, ...}}
-CURRENT_QUESTION: dict[int, dict] = {}    # joriy savol ma'lumoti
+USER_SCORES: dict[int, int] = {}           # to'g'ri javoblar soni (= XP)
+USER_NAMES: dict[int, str] = {}            # {user_id: ism}
+USER_STREAK: dict[int, dict] = {}          # {"streak": int, "last_date": iso}
+USER_ANIMALS: dict[int, set] = {}          # to'plangan hayvonlar
+USER_ACHIEVEMENTS: dict[int, set] = {}     # ochilgan yutuq chegaralari
+CURRENT_QUESTION: dict[int, dict] = {}     # joriy savol ma'lumoti
+
+USER_COINS: dict[int, int] = {}            # coin balansi
+USER_LAST_BONUS: dict[int, str] = {}       # kunlik bonus olingan sana
+USER_LAST_WHEEL: dict[int, str] = {}       # omad g'ildiragi aylantirilgan sana
+USER_MISSION: dict[int, dict] = {}         # {"date": iso, "count": int, "claimed": bool}
+USER_VIP: dict[int, bool] = {}             # do'kondan sotib olingan unvon
+USER_REFERRALS: dict[int, set] = {}        # kim kimni taklif qilgani
+USER_REFERRED = set()                      # allaqachon referal orqali kirganlar
+USER_WEEKLY_SCORE: dict[int, dict] = {}    # {"week": "2026-W31", "score": int}
+USER_AWAITING_FEEDBACK: set = set()        # fikr yozishni kutayotgan foydalanuvchilar
 
 # --------------------------------------------------------------------------
 # HAYVONLAR TO'PLAMI
@@ -75,19 +96,26 @@ ANIMALS = [
     "🐬 Delfincha", "🦒 Jirafacha", "🐘 Filcha", "🦄 Yakkashoxcha",
 ]
 
-# Har to'g'ri javobdan keyin yangi hayvon topilish ehtimoli
-ANIMAL_CHANCE = 0.4
+ANIMAL_CHANCE = 0.4          # to'g'ri javobdan keyin hayvon topilish ehtimoli
+COINS_PER_CORRECT = 1        # har to'g'ri javob uchun coin
+SHOP_ANIMAL_PRICE = 30       # do'kondan hayvon sotib olish narxi
+SHOP_VIP_PRICE = 100         # VIP unvon narxi
+DAILY_BONUS_RANGE = (5, 15)
+MISSION_TARGET = 5           # kunlik missiya: N ta to'g'ri javob
+MISSION_REWARD = 10
+REFERRAL_REWARD = 20
+WHEEL_REWARDS = [5, 10, 10, 15, 15, 20, 50]  # 50 kamdan-kam tushadi
 
 # --------------------------------------------------------------------------
-# YUTUQLAR (ball chegaralariga qarab)
+# YUTUQLAR (ball chegaralariga qarab, coin bonusi bilan)
 # --------------------------------------------------------------------------
 
 ACHIEVEMENTS = [
-    (5, "🥉 Boshlovchi", "5 ta to'g'ri javob berdingiz!", 3),
-    (10, "🥈 Bilimdon", "10 ta to'g'ri javob berdingiz!", 5),
-    (25, "🥇 Ustoz", "25 ta to'g'ri javob berdingiz!", 10),
-    (50, "💎 Chempion", "50 ta to'g'ri javob berdingiz!", 20),
-    (100, "👑 Afsonaviy", "100 ta to'g'ri javob berdingiz! Siz haqiqiy afsonasiz!", 50),
+    (5, "🥉 Boshlovchi", "5 ta to'g'ri javob berdingiz!", 10),
+    (10, "🥈 Bilimdon", "10 ta to'g'ri javob berdingiz!", 15),
+    (25, "🥇 Ustoz", "25 ta to'g'ri javob berdingiz!", 25),
+    (50, "💎 Chempion", "50 ta to'g'ri javob berdingiz!", 50),
+    (100, "👑 Afsonaviy", "100 ta to'g'ri javob berdingiz! Siz haqiqiy afsonasiz!", 100),
 ]
 
 # --------------------------------------------------------------------------
@@ -171,8 +199,22 @@ def main_menu_kb() -> ReplyKeyboardMarkup:
             [KeyboardButton(text="🔢 Matematika o'yini")],
             [KeyboardButton(text="🧩 Topishmoqlar")],
             [KeyboardButton(text="📖 Ertak savollari")],
-            [KeyboardButton(text="🏅 Mening yutuqlarim"), KeyboardButton(text="🐾 Hayvonlarim")],
-            [KeyboardButton(text="🏆 Reyting jadvali")],
+            [KeyboardButton(text="🎮 Bonus dunyosi")],
+            [KeyboardButton(text="🏅 Profilim")],
+        ],
+        resize_keyboard=True,
+    )
+
+
+def bonus_menu_kb() -> ReplyKeyboardMarkup:
+    return ReplyKeyboardMarkup(
+        keyboard=[
+            [KeyboardButton(text="🎁 Kunlik bonus"), KeyboardButton(text="🎡 Omad g'ildiragi")],
+            [KeyboardButton(text="🎯 Kunlik missiya"), KeyboardButton(text="🛒 Do'kon")],
+            [KeyboardButton(text="👥 Do'st taklif qilish"), KeyboardButton(text="🐾 Hayvonlarim")],
+            [KeyboardButton(text="🏆 Umumiy TOP"), KeyboardButton(text="📅 Haftalik TOP")],
+            [KeyboardButton(text="💬 Fikr bildirish")],
+            [KeyboardButton(text="⬅️ Asosiy menyu")],
         ],
         resize_keyboard=True,
     )
@@ -200,15 +242,27 @@ def answer_options_kb(options: list[str], prefix: str) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
+def shop_kb() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [InlineKeyboardButton(
+                text=f"🐾 Tasodifiy hayvon — {SHOP_ANIMAL_PRICE} coin",
+                callback_data="shop_animal",
+            )],
+            [InlineKeyboardButton(
+                text=f"⭐ VIP unvon — {SHOP_VIP_PRICE} coin",
+                callback_data="shop_vip",
+            )],
+        ]
+    )
+
+
 # --------------------------------------------------------------------------
 # YORDAMCHI FUNKSIYALAR
 # --------------------------------------------------------------------------
 
 
 def generate_math_problem(level: str):
-    """Qiyinlik darajasiga qarab matematik masala yaratadi.
-    Qaytaradi: (savol matni, to'g'ri javob, variantlar ro'yxati)
-    """
     if level == "easy":
         a, b = random.randint(1, 10), random.randint(1, 10)
         op = random.choice(["+", "-"])
@@ -254,10 +308,20 @@ def normalize(text: str) -> str:
     return text.strip().lower().replace("'", "'").replace("`", "'")
 
 
+def current_week_key() -> str:
+    y, w, _ = date.today().isocalendar()
+    return f"{y}-W{w}"
+
+
+def get_level(xp: int) -> tuple[int, int, int]:
+    """XP asosida level hisoblaydi. Qaytaradi: (level, joriy_level_ichidagi_xp, kerakli_xp)."""
+    per_level = 10
+    level = xp // per_level + 1
+    xp_in_level = xp % per_level
+    return level, xp_in_level, per_level
+
+
 def update_streak(user_id: int) -> tuple[int, bool]:
-    """Foydalanuvchining kunlik streak'ini yangilaydi.
-    Qaytaradi: (joriy streak, bugun yangi streak boshlandimi/oshdimi)
-    """
     today = date.today()
     info = USER_STREAK.get(user_id)
 
@@ -267,7 +331,7 @@ def update_streak(user_id: int) -> tuple[int, bool]:
 
     last_date = date.fromisoformat(info["last_date"])
     if last_date == today:
-        return info["streak"], False  # bugun allaqachon hisoblangan
+        return info["streak"], False
     elif last_date == today - timedelta(days=1):
         info["streak"] += 1
         info["last_date"] = today.isoformat()
@@ -278,20 +342,42 @@ def update_streak(user_id: int) -> tuple[int, bool]:
         return 1, True
 
 
+def update_weekly_score(user_id: int, points: int = 1) -> None:
+    week = current_week_key()
+    info = USER_WEEKLY_SCORE.get(user_id)
+    if not info or info["week"] != week:
+        USER_WEEKLY_SCORE[user_id] = {"week": week, "score": points}
+    else:
+        info["score"] += points
+
+
+def update_daily_mission(user_id: int) -> int:
+    """Kunlik missiya hisoblagichini oshiradi. Qaytaradi: joriy hisoblagich."""
+    today = date.today().isoformat()
+    info = USER_MISSION.get(user_id)
+    if not info or info["date"] != today:
+        info = {"date": today, "count": 0, "claimed": False}
+        USER_MISSION[user_id] = info
+    info["count"] += 1
+    return info["count"]
+
+
 async def award_point(message: Message, user_id: int) -> None:
-    """Ball qo'shadi, hayvon/yutuq ochilishini tekshiradi va xabar yuboradi."""
+    """Ball(XP) va coin qo'shadi, hayvon/yutuq/missiya tekshiradi."""
     USER_SCORES[user_id] = USER_SCORES.get(user_id, 0) + 1
+    USER_COINS[user_id] = USER_COINS.get(user_id, 0) + COINS_PER_CORRECT
+    update_weekly_score(user_id)
     score = USER_SCORES[user_id]
 
     # Yutuq tekshirish
     unlocked = USER_ACHIEVEMENTS.setdefault(user_id, set())
-    for threshold, title, desc, bonus in ACHIEVEMENTS:
+    for threshold, title, desc, bonus_coins in ACHIEVEMENTS:
         if score == threshold and threshold not in unlocked:
             unlocked.add(threshold)
-            USER_SCORES[user_id] += bonus
+            USER_COINS[user_id] += bonus_coins
             await message.answer(
                 f"🎉 <b>Yangi yutuq ochildi!</b>\n{title}\n<i>{desc}</i>\n"
-                f"🎁 Bonus: <b>+{bonus} ball</b>!",
+                f"🪙 Bonus: <b>+{bonus_coins} coin</b>!",
                 parse_mode="HTML",
             )
 
@@ -308,6 +394,19 @@ async def award_point(message: Message, user_id: int) -> None:
                 parse_mode="HTML",
             )
 
+    # Kunlik missiya tekshirish
+    count = update_daily_mission(user_id)
+    mission_info = USER_MISSION[user_id]
+    if count == MISSION_TARGET and not mission_info["claimed"]:
+        mission_info["claimed"] = True
+        USER_COINS[user_id] += MISSION_REWARD
+        await message.answer(
+            f"🎯 <b>Kunlik missiya bajarildi!</b>\n"
+            f"Bugun {MISSION_TARGET} ta to'g'ri javob berdingiz.\n"
+            f"🪙 Mukofot: <b>+{MISSION_REWARD} coin</b>!",
+            parse_mode="HTML",
+        )
+
 
 # --------------------------------------------------------------------------
 # ROUTER VA HANDLERLAR
@@ -317,15 +416,38 @@ router = Router()
 
 
 @router.message(CommandStart())
-async def cmd_start(message: Message):
+async def cmd_start(message: Message, command: CommandObject):
     user_id = message.from_user.id
+    is_new_user = user_id not in USER_SCORES
+
     USER_SCORES.setdefault(user_id, 0)
+    USER_COINS.setdefault(user_id, 0)
     USER_NAMES[user_id] = message.from_user.first_name or "Foydalanuvchi"
 
-    streak, is_new = update_streak(user_id)
+    # Referal tekshirish (faqat butunlay yangi foydalanuvchi uchun)
+    if is_new_user and command.args and user_id not in USER_REFERRED:
+        try:
+            referrer_id = int(command.args)
+            if referrer_id != user_id and referrer_id in USER_NAMES:
+                USER_COINS[referrer_id] = USER_COINS.get(referrer_id, 0) + REFERRAL_REWARD
+                USER_REFERRALS.setdefault(referrer_id, set()).add(user_id)
+                USER_REFERRED.add(user_id)
+                try:
+                    await message.bot.send_message(
+                        referrer_id,
+                        f"👥 <b>{USER_NAMES[user_id]}</b> sizning taklifingiz orqali botga qo'shildi!\n"
+                        f"🪙 Bonus: <b>+{REFERRAL_REWARD} coin</b>!",
+                        parse_mode="HTML",
+                    )
+                except Exception:
+                    pass
+        except ValueError:
+            pass
+
+    streak, is_new_day = update_streak(user_id)
 
     streak_text = ""
-    if is_new:
+    if is_new_day:
         if streak == 1:
             streak_text = "\n\n🔥 Bugungi kuningiz boshlandi! Har kuni kiring, streak'ingizni oshiring!"
         else:
@@ -338,21 +460,42 @@ async def cmd_start(message: Message):
         "🔢 <b>Matematika o'yini</b> — hisoblash mashqlari\n"
         "🧩 <b>Topishmoqlar</b> — o'zbek xalq topishmoqlari\n"
         "📖 <b>Ertak savollari</b> — sevimli ertaklar bo'yicha savollar\n\n"
-        "Har to'g'ri javob uchun ball, ba'zan hayvoncha ham olasiz! 🏆🐾"
+        "🎮 <b>Bonus dunyosi</b> tugmasida coin, do'kon, omad g'ildiragi va "
+        "boshqa qiziqarli narsalar bor!"
         f"{streak_text}",
         reply_markup=main_menu_kb(),
         parse_mode="HTML",
     )
 
 
+@router.message(F.text == "🎮 Bonus dunyosi")
+async def bonus_world(message: Message):
+    await message.answer(
+        "🎮 <b>Bonus dunyosiga xush kelibsiz!</b>\n\n"
+        "Bu yerda coin to'plashingiz, do'kondan narsa sotib olishingiz, "
+        "do'stlaringizni taklif qilishingiz va boshqa qiziqarli narsalarni "
+        "qilishingiz mumkin.",
+        reply_markup=bonus_menu_kb(),
+        parse_mode="HTML",
+    )
+
+
+@router.message(F.text == "⬅️ Asosiy menyu")
+async def back_to_main(message: Message):
+    await message.answer("Asosiy menyu:", reply_markup=main_menu_kb())
+
+
 @router.message(Command("score"))
-@router.message(F.text == "🏅 Mening yutuqlarim")
+@router.message(F.text == "🏅 Profilim")
 async def show_score(message: Message):
     user_id = message.from_user.id
     score = USER_SCORES.get(user_id, 0)
+    coins = USER_COINS.get(user_id, 0)
     streak_info = USER_STREAK.get(user_id, {"streak": 0})
     animals_count = len(USER_ANIMALS.get(user_id, set()))
     unlocked = USER_ACHIEVEMENTS.get(user_id, set())
+    level, xp_in_level, per_level = get_level(score)
+    vip_text = " ⭐ VIP" if USER_VIP.get(user_id) else ""
 
     if unlocked:
         badge_titles = [title for t, title, _, _ in ACHIEVEMENTS if t in unlocked]
@@ -361,8 +504,10 @@ async def show_score(message: Message):
         badges_text = "  Hali yutuq yo'q — o'ynashda davom eting!"
 
     await message.answer(
-        f"📊 <b>Sizning natijalaringiz</b>\n\n"
-        f"🏆 Ball: <b>{score}</b>\n"
+        f"📊 <b>Sizning profilingiz{vip_text}</b>\n\n"
+        f"📈 Level: <b>{level}</b> ({xp_in_level}/{per_level} XP)\n"
+        f"🏆 Jami to'g'ri javob: <b>{score}</b>\n"
+        f"🪙 Coin: <b>{coins}</b>\n"
         f"🔥 Streak: <b>{streak_info['streak']} kun</b>\n"
         f"🐾 Hayvonlar: <b>{animals_count}/{len(ANIMALS)}</b>\n\n"
         f"🏅 <b>Yutuqlar:</b>\n{badges_text}",
@@ -378,7 +523,7 @@ async def show_animals(message: Message):
     if not collected:
         await message.answer(
             "🐾 Hali hayvon topmadingiz. To'g'ri javob berganingizda "
-            "tasodifiy hayvon topilishi mumkin. Omad tilaymiz!"
+            "tasodifiy hayvon topilishi mumkin, yoki do'kondan sotib olishingiz mumkin!"
         )
         return
 
@@ -391,28 +536,208 @@ async def show_animals(message: Message):
 
 
 @router.message(Command("top"))
-@router.message(F.text == "🏆 Reyting jadvali")
+@router.message(F.text == "🏆 Umumiy TOP")
 async def show_leaderboard(message: Message):
     if not USER_SCORES:
         await message.answer("Hali hech kim o'ynamagan. Birinchi bo'ling!")
         return
 
-    top_users = sorted(USER_SCORES.items(), key=lambda x: x[1], reverse=True)[:10]
+    top_users = sorted(USER_SCORES.items(), key=lambda x: x[1], reverse=True)[:100]
     medals = ["🥇", "🥈", "🥉"]
 
-    lines = ["🏆 <b>Eng yaxshi o'yinchilar</b>\n"]
-    for i, (uid, score) in enumerate(top_users):
+    lines = ["🏆 <b>Umumiy TOP reyting</b>\n"]
+    for i, (uid, score) in enumerate(top_users[:15]):
         name = USER_NAMES.get(uid, "Foydalanuvchi")
+        vip = " ⭐" if USER_VIP.get(uid) else ""
         prefix = medals[i] if i < 3 else f"{i + 1}."
-        lines.append(f"{prefix} {name} — <b>{score}</b> ball")
+        lines.append(f"{prefix} {name}{vip} — <b>{score}</b> ball")
 
     user_id = message.from_user.id
     ranked = sorted(USER_SCORES.items(), key=lambda x: x[1], reverse=True)
     user_rank = next((i + 1 for i, (uid, _) in enumerate(ranked) if uid == user_id), None)
-    if user_rank and user_rank > 10:
+    if user_rank and user_rank > 15:
         lines.append(f"\n...\nSizning o'rningiz: <b>{user_rank}</b>-o'rin")
 
     await message.answer("\n".join(lines), parse_mode="HTML")
+
+
+@router.message(F.text == "📅 Haftalik TOP")
+async def show_weekly_leaderboard(message: Message):
+    week = current_week_key()
+    weekly = {
+        uid: info["score"]
+        for uid, info in USER_WEEKLY_SCORE.items()
+        if info["week"] == week
+    }
+
+    if not weekly:
+        await message.answer("Bu hafta hali hech kim o'ynamagan. Birinchi bo'ling!")
+        return
+
+    top_users = sorted(weekly.items(), key=lambda x: x[1], reverse=True)[:100]
+    medals = ["🥇", "🥈", "🥉"]
+
+    lines = [f"📅 <b>Haftalik TOP reyting</b> ({week})\n"]
+    for i, (uid, score) in enumerate(top_users[:15]):
+        name = USER_NAMES.get(uid, "Foydalanuvchi")
+        prefix = medals[i] if i < 3 else f"{i + 1}."
+        lines.append(f"{prefix} {name} — <b>{score}</b> ball")
+
+    await message.answer("\n".join(lines), parse_mode="HTML")
+
+
+@router.message(F.text == "🎁 Kunlik bonus")
+async def daily_bonus(message: Message):
+    user_id = message.from_user.id
+    today = date.today().isoformat()
+
+    if USER_LAST_BONUS.get(user_id) == today:
+        await message.answer("🎁 Siz bugungi bonusni allaqachon oldingiz. Ertaga qayting!")
+        return
+
+    reward = random.randint(*DAILY_BONUS_RANGE)
+    USER_LAST_BONUS[user_id] = today
+    USER_COINS[user_id] = USER_COINS.get(user_id, 0) + reward
+
+    await message.answer(
+        f"🎁 <b>Kunlik bonusingiz:</b> +{reward} coin! 🪙\n"
+        f"Joriy balans: <b>{USER_COINS[user_id]}</b> coin",
+        parse_mode="HTML",
+    )
+
+
+@router.message(F.text == "🎡 Omad g'ildiragi")
+async def lucky_wheel(message: Message):
+    user_id = message.from_user.id
+    today = date.today().isoformat()
+
+    if USER_LAST_WHEEL.get(user_id) == today:
+        await message.answer("🎡 Siz bugun allaqachon aylantirdingiz. Ertaga qayting!")
+        return
+
+    USER_LAST_WHEEL[user_id] = today
+    reward = random.choice(WHEEL_REWARDS)
+    USER_COINS[user_id] = USER_COINS.get(user_id, 0) + reward
+
+    extra = " 🎉 KATTA YUTUQ!" if reward >= 50 else ""
+    await message.answer(
+        f"🎡 G'ildirak aylandi... 🌀\n\n"
+        f"Siz yutdingiz: <b>+{reward} coin</b>! 🪙{extra}\n"
+        f"Joriy balans: <b>{USER_COINS[user_id]}</b> coin",
+        parse_mode="HTML",
+    )
+
+
+@router.message(F.text == "🎯 Kunlik missiya")
+async def show_mission(message: Message):
+    user_id = message.from_user.id
+    today = date.today().isoformat()
+    info = USER_MISSION.get(user_id)
+
+    if not info or info["date"] != today:
+        count = 0
+        claimed = False
+    else:
+        count = info["count"]
+        claimed = info["claimed"]
+
+    status = "✅ Bajarildi!" if claimed else f"{min(count, MISSION_TARGET)}/{MISSION_TARGET}"
+    await message.answer(
+        f"🎯 <b>Bugungi missiya</b>\n\n"
+        f"{MISSION_TARGET} ta savolga to'g'ri javob bering.\n"
+        f"Holat: <b>{status}</b>\n"
+        f"Mukofot: 🪙 {MISSION_REWARD} coin",
+        parse_mode="HTML",
+    )
+
+
+@router.message(F.text == "🛒 Do'kon")
+async def show_shop(message: Message):
+    user_id = message.from_user.id
+    coins = USER_COINS.get(user_id, 0)
+    await message.answer(
+        f"🛒 <b>Do'kon</b>\n\nSizning balansingiz: 🪙 <b>{coins}</b> coin\n\n"
+        "Nima sotib olmoqchisiz?",
+        reply_markup=shop_kb(),
+        parse_mode="HTML",
+    )
+
+
+@router.callback_query(F.data == "shop_animal")
+async def buy_animal(callback: CallbackQuery):
+    user_id = callback.from_user.id
+    coins = USER_COINS.get(user_id, 0)
+
+    if coins < SHOP_ANIMAL_PRICE:
+        await callback.answer("Coin yetarli emas! 🪙", show_alert=True)
+        return
+
+    collected = USER_ANIMALS.setdefault(user_id, set())
+    available = [a for a in ANIMALS if a not in collected]
+
+    if not available:
+        await callback.answer("Siz allaqachon barcha hayvonlarni yig'gansiz! 🎉", show_alert=True)
+        return
+
+    USER_COINS[user_id] -= SHOP_ANIMAL_PRICE
+    new_animal = random.choice(available)
+    collected.add(new_animal)
+
+    await callback.message.answer(
+        f"🎉 Siz sotib oldingiz: <b>{new_animal}</b>\n"
+        f"Qolgan balans: 🪙 <b>{USER_COINS[user_id]}</b>",
+        parse_mode="HTML",
+    )
+    await callback.answer()
+
+
+@router.callback_query(F.data == "shop_vip")
+async def buy_vip(callback: CallbackQuery):
+    user_id = callback.from_user.id
+    coins = USER_COINS.get(user_id, 0)
+
+    if USER_VIP.get(user_id):
+        await callback.answer("Sizda allaqachon VIP unvon bor!", show_alert=True)
+        return
+
+    if coins < SHOP_VIP_PRICE:
+        await callback.answer("Coin yetarli emas! 🪙", show_alert=True)
+        return
+
+    USER_COINS[user_id] -= SHOP_VIP_PRICE
+    USER_VIP[user_id] = True
+
+    await callback.message.answer(
+        f"⭐ Tabriklaymiz! Endi sizda <b>VIP unvon</b> bor.\n"
+        f"Bu unvon reyting jadvalida ismingiz yonida ko'rinadi!\n"
+        f"Qolgan balans: 🪙 <b>{USER_COINS[user_id]}</b>",
+        parse_mode="HTML",
+    )
+    await callback.answer()
+
+
+@router.message(F.text == "👥 Do'st taklif qilish")
+async def referral_link(message: Message):
+    user_id = message.from_user.id
+    link = f"https://t.me/{BOT_USERNAME}?start={user_id}"
+    referred_count = len(USER_REFERRALS.get(user_id, set()))
+
+    await message.answer(
+        f"👥 <b>Do'stlaringizni taklif qiling!</b>\n\n"
+        f"Har bir yangi do'st uchun <b>{REFERRAL_REWARD} coin</b> olasiz.\n\n"
+        f"Sizning shaxsiy havolangiz:\n{link}\n\n"
+        f"Hozirgacha taklif qilganlaringiz: <b>{referred_count}</b> ta",
+        parse_mode="HTML",
+    )
+
+
+@router.message(F.text == "💬 Fikr bildirish")
+async def ask_feedback(message: Message):
+    USER_AWAITING_FEEDBACK.add(message.from_user.id)
+    await message.answer(
+        "💬 Bot haqida fikringizni, taklif yoki muammoingizni yozing. "
+        "Xabaringiz yuboriladi:"
+    )
 
 
 @router.message(F.text == "🔢 Matematika o'yini")
@@ -525,8 +850,23 @@ async def tale_answer(callback: CallbackQuery):
 
 @router.message()
 async def free_text_handler(message: Message):
-    """Topishmoqqa yozma javobni tekshirish uchun."""
     user_id = message.from_user.id
+
+    # Fikr-mulohaza kutilayotgan bo'lsa
+    if user_id in USER_AWAITING_FEEDBACK:
+        USER_AWAITING_FEEDBACK.discard(user_id)
+        name = USER_NAMES.get(user_id, "Foydalanuvchi")
+        if ADMIN_ID:
+            try:
+                await message.bot.send_message(
+                    ADMIN_ID,
+                    f"💬 Yangi fikr-mulohaza\n{name} (ID: {user_id}):\n\n{message.text}",
+                )
+            except Exception:
+                logger.warning("Fikr-mulohazani adminga yuborib bo'lmadi.")
+        await message.answer("Rahmat! Fikringiz qabul qilindi. 💙")
+        return
+
     q = CURRENT_QUESTION.get(user_id)
 
     if q and q["type"] == "riddle":
